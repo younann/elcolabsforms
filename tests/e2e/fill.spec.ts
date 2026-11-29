@@ -125,3 +125,60 @@ test('mobile basics on the fill screen', async ({ page }) => {
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
   expect(overflow).toBeLessThanOrEqual(0);
 });
+
+test('offline: answers and photos wait on the device, then upload', async ({ page, context }) => {
+  await signIn(page);
+  const id = await newAerosol(page);
+  const status = page.getByTestId('save-status');
+  const thumb = page.getByRole('list', { name: 'תמונות שצורפו' }).locator('img');
+
+  // underground: no network at all
+  await context.setOffline(true);
+  await field(page, 'שם האתר').fill('חניון תת קרקעי');
+  await page.getByTestId('photos-input').setInputFiles(PHOTO);
+  await expect(thumb).toHaveCount(1, { timeout: 20_000 });
+  await expect(status).toContainText('1 קבצים ממתינים');
+
+  // back online but uploads still failing, then the app restarts
+  await page.route('**/api/files', (r) => r.abort());
+  await context.setOffline(false);
+  await page.reload();
+  await expect(field(page, 'שם האתר')).toHaveValue('חניון תת קרקעי');
+  await expect(thumb).toHaveCount(1);
+  await expect(status).toContainText('1 קבצים ממתינים');
+
+  // connection really back: everything reaches the server
+  await page.unroute('**/api/files');
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await expect(status).toHaveText('נשמר', { timeout: 20_000 });
+  const r = await (await page.request.get(`/api/submissions/${id}`)).json();
+  expect(r.submission.data.siteName).toBe('חניון תת קרקעי');
+  expect(r.attachments.filter((a: { kind: string }) => a.kind === 'photo')).toHaveLength(1);
+});
+
+test('offline: leaving the form still sends everything once back online', async ({ page, context }) => {
+  await signIn(page);
+  const id = await newAerosol(page);
+  const thumb = page.getByRole('list', { name: 'תמונות שצורפו' }).locator('img');
+
+  await context.setOffline(true);
+  await field(page, 'שם האתר').fill('חניון קומה 3-');
+  await page.getByTestId('photos-input').setInputFiles(PHOTO);
+  await expect(thumb).toHaveCount(1, { timeout: 20_000 });
+
+  // back to the list while still offline
+  await page.getByRole('button', { name: /^(לטפסים שלי|חזרה)$/ }).locator('visible=true').first().click();
+  const banner = page.getByText('שמור במכשיר, ממתין לשליחה');
+  await expect(banner).toBeVisible();
+  await page.getByRole('button', { name: 'יציאה' }).first().click();
+  await expect(page.getByTestId('logout-pending')).toContainText('1 טפסים ו-1 קבצים');
+  await page.getByRole('button', { name: 'ביטול' }).click();
+
+  // connection back, form never reopened
+  await context.setOffline(false);
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await expect(banner).toBeHidden({ timeout: 20_000 });
+  const r = await (await page.request.get(`/api/submissions/${id}`)).json();
+  expect(r.submission.data.siteName).toBe('חניון קומה 3-');
+  expect(r.attachments.filter((a: { kind: string }) => a.kind === 'photo')).toHaveLength(1);
+});

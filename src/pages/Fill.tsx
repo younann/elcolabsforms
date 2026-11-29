@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { WarningOctagon } from '@phosphor-icons/react';
 import { api, ApiError } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { canTransition, type Role, type Status } from '../../shared/status';
-import { preferLocal } from '../lib/autosave';
+import { preferLocal, pushSettled } from '../lib/autosave';
 import { Button, EmptyState } from '../ui';
 import { getForm } from '../../shared/forms';
 import { applyRequired } from '../../shared/forms/required';
@@ -47,14 +47,20 @@ export function Fill() {
   const uid = user?.id;
   const role = user?.role;
   const [state, setState] = useState<Loaded | { error: string } | null>(null);
+  // only the latest load may set state
+  const seq = useRef(0);
 
   const load = useCallback(async () => {
+    const n = ++seq.current;
     setState(null);
     try {
+      // a background send may be writing this form right now
+      await pushSettled(draftKey(id));
       const [r, overrides] = await Promise.all([
         api<{ submission: SubmissionRow & { inspectorId?: string; jobId?: string | null }; attachments: Attachment[] }>(`/api/submissions/${id}`),
         requiredOverrides(),
       ]);
+      if (n !== seq.current) return;
       const def = applyRequired(getForm(r.submission.formId, r.submission.formVersion), overrides);
       const editable = canEdit(r.submission, uid, role);
       const picked = editable
@@ -62,7 +68,7 @@ export function Fill() {
         : { data: r.submission.data ?? {}, fromLocal: false };
       setState({ def, submission: r.submission, data: picked.data, fromLocal: picked.fromLocal, attachments: r.attachments });
     } catch (e) {
-      if (e instanceof ApiError && e.status === 401) return;
+      if (n !== seq.current || (e instanceof ApiError && e.status === 401)) return;
       setState({ error: e instanceof Error ? e.message : 'טעינת הטופס נכשלה' });
     }
   }, [id, uid, role]);

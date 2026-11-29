@@ -16,8 +16,8 @@ export async function flushAll(opts: FlushOptions = {}): Promise<void> {
   await Promise.allSettled([...flushers].map((fn) => fn(opts)));
 }
 
-/** `locked`: server refuses edits, e.g. already submitted. */
-export type SaveStatus = 'saved' | 'saving' | 'offline' | 'error' | 'conflict' | 'locked';
+/** `locked`: server refuses edits, e.g. already submitted; `full`: device storage refused the copy. */
+export type SaveStatus = 'saved' | 'saving' | 'offline' | 'error' | 'conflict' | 'locked' | 'full';
 
 /** `base`: server updatedAt the edits started from; `sent`: hashes of payloads sent since. */
 export type LocalCopy<T> = { data: T; at: number; base?: string; sent?: string[] };
@@ -33,12 +33,23 @@ export function readLocal<T = Record<string, unknown>>(key: string): LocalCopy<T
   }
 }
 
-function writeLocal(key: string, data: unknown, base?: string, sent?: string[]) {
-  try {
-    localStorage.setItem(key, JSON.stringify({ data, at: Date.now(), base, sent: sent?.length ? sent : undefined }));
-  } catch {
-    // storage full or blocked
+/** False when the device refused the copy even after freeing the list cache. */
+function writeLocal(key: string, data: unknown, base?: string, sent?: string[]): boolean {
+  const json = JSON.stringify({ data, at: Date.now(), base, sent: sent?.length ? sent : undefined });
+  for (let i = 0; i < 2; i++) {
+    try {
+      localStorage.setItem(key, json);
+      return true;
+    } catch {
+      // full: lists can be fetched again, drafts cannot
+      try {
+        localStorage.removeItem('load-cache');
+      } catch {
+        return false;
+      }
+    }
   }
+  return false;
 }
 
 export function clearLocal(key: string) {
@@ -111,6 +122,47 @@ export function preferLocal<T>(key: string, server: T, serverUpdatedAt: string):
     return { data: server, fromLocal: false };
   }
   return { data: server, fromLocal: false, conflict: local.data };
+}
+
+/**
+ * Sends a draft whose form is not open. Throws on failure; the copy stays.
+ */
+export function pushDraft(key: string, save: (data: unknown, base: string) => Promise<{ updatedAt: string }>): Promise<void> {
+  // one send per draft: a second would resurrect it after the first clears it
+  const running = pushes.get(key);
+  if (running) return running;
+  const p = sendDraft(key, save).finally(() => pushes.delete(key));
+  pushes.set(key, p);
+  return p;
+}
+
+const pushes = new Map<string, Promise<void>>();
+
+/** Resolves once a background send of this draft is over; read the server after it. */
+export const pushSettled = (key: string): Promise<void> => pushes.get(key)?.catch(() => {}) ?? Promise.resolve();
+
+async function sendDraft(key: string, save: (data: unknown, base: string) => Promise<{ updatedAt: string }>): Promise<void> {
+  // a closing form may still be saving this key: wait, then send what is left
+  const ks = keyStates.get(key);
+  while (ks?.lock) await ks.lock;
+  const local = readLocal(key);
+  // copies without a base are settled when the form opens
+  if (!local?.base) return;
+  let done = () => {};
+  if (ks) ks.lock = new Promise<void>((r) => (done = r));
+  try {
+    const h = dataHash(local.data);
+    writeLocal(key, local.data, local.base, [...(local.sent ?? []).filter((x) => x !== h), h].slice(-MAX_SENT));
+    const r = await save(local.data, local.base);
+    // a still-live instance saves over the new version
+    if (ks) ks.base = r.updatedAt;
+    const now = readLocal(key);
+    if (now && !sameData(now.data, local.data)) writeLocal(key, now.data, r.updatedAt);
+    else clearLocal(key);
+  } finally {
+    if (ks) ks.lock = null;
+    done();
+  }
 }
 
 export type ServerCopy<T> = { data: T; updatedAt: string };
@@ -192,8 +244,10 @@ export function createAutosave<T>({ save, storageKey, delay = 1500, base, fetchS
     listeners.forEach((l) => l(s));
   };
 
+  // last device write worked
+  let onDevice = true;
   const persist = () => {
-    if (latest) writeLocal(storageKey, latest.data, ks.base, ks.sent);
+    if (latest) onDevice = writeLocal(storageKey, latest.data, ks.base, ks.sent);
   };
 
   const schedule = (ms: number) => {
@@ -265,7 +319,7 @@ export function createAutosave<T>({ save, storageKey, delay = 1500, base, fetchS
           set('locked');
         } else {
           const offline = statusOf(e) === 0 || (typeof navigator !== 'undefined' && navigator.onLine === false);
-          set(offline ? 'offline' : 'error');
+          set(!onDevice ? 'full' : offline ? 'offline' : 'error');
           if (retryable(e)) schedule(BACKOFF[Math.min(attempt++, BACKOFF.length - 1)]);
         }
       } finally {

@@ -12,6 +12,7 @@ import { FieldRenderer } from './FieldRenderer';
 import { SectionNav, type SectionItem } from './SectionNav';
 import { naLabel, sectionProgress } from './progress';
 import { applyRules } from '../../shared/forms/rules';
+import { OUTBOX_EVENT, discardFile, isQueued, queueFile, queuedFiles, sendFile, syncQueued, type OutboxDetail } from '../lib/outbox';
 
 export type SubmissionRow = {
   id: string;
@@ -70,14 +71,17 @@ export function jumpToField(fieldId: string) {
   setTimeout(() => el.removeAttribute('data-flash'), 1600);
 }
 
-function SaveIndicator({ status, onRetry }: { status: SaveStatus; onRetry(): void }) {
+function SaveIndicator({ status, queued, onRetry }: { status: SaveStatus; queued: number; onRetry(): void }) {
+  // files waiting for a connection outrank a plain "saved"
+  if (queued > 0 && (status === 'saved' || status === 'saving')) status = 'offline';
   const map = {
     saved: { Icon: CheckCircle, text: 'נשמר', cls: 'text-muted' },
     saving: { Icon: CircleNotch, text: 'שומר…', cls: 'text-muted' },
-    offline: { Icon: CloudSlash, text: 'אין חיבור, נשמר במכשיר', cls: 'text-warning' },
+    offline: { Icon: CloudSlash, text: queued > 0 ? `נשמר במכשיר · ${queued} קבצים ממתינים לחיבור` : 'אין חיבור, נשמר במכשיר', cls: 'text-warning' },
     error: { Icon: WarningCircle, text: 'השמירה נכשלה, נסה שוב', cls: 'text-danger' },
     conflict: { Icon: WarningCircle, text: 'הטופס השתנה במכשיר אחר', cls: 'text-danger' },
     locked: { Icon: WarningCircle, text: 'הטופס כבר הוגש – טען מחדש', cls: 'text-danger' },
+    full: { Icon: WarningCircle, text: 'אין מקום במכשיר – השינויים האחרונים לא נשמרו. התחבר לאינטרנט', cls: 'text-danger' },
   }[status];
   const body = (
     <>
@@ -141,8 +145,18 @@ export function FormFiller({
 
   // drafts of forms no longer editable are stale
   useEffect(() => {
-    if (readOnly) clearLocal(draftKey(submission.id));
-  }, [readOnly, submission.id]);
+    if (!readOnly) return;
+    // unsent edits of a locked form: kept aside, never deleted
+    const left = readLocal(draftKey(submission.id));
+    if (left && !sameData(left.data, initialData)) {
+      try {
+        localStorage.setItem(`orphan:${submission.id}`, JSON.stringify(left));
+      } catch {
+        return;
+      }
+    }
+    clearLocal(draftKey(submission.id));
+  }, [readOnly, submission.id, initialData]);
 
   // created in an effect so strict-mode remounts get a live instance
   useEffect(() => {
@@ -197,15 +211,45 @@ export function FormFiller({
 
   const onChange = useCallback((id: string, v: unknown) => setData((d) => applyRules(def, d, { ...d, [id]: v })), [def]);
 
+  // files still on the device only
+  const queued = atts.filter((a) => isQueued(a.id)).length;
+
+  // show files left from an earlier session; swap ids once they upload
+  useEffect(() => {
+    let alive = true;
+    void queuedFiles(submission.id)
+      .then((list) => {
+        if (!alive || !list.length) return;
+        const local = list.map((q) => ({ id: q.id, url: URL.createObjectURL(q.blob), fieldId: q.fieldId, kind: q.kind }));
+        setAtts((cur) => [...cur, ...local.filter((l) => !cur.some((a) => a.id === l.id))]);
+        void syncQueued();
+      })
+      .catch(() => {});
+    const onOutbox = (e: Event) => {
+      const d = (e as CustomEvent<OutboxDetail>).detail;
+      // keep the device image: no reload flash
+      if (d.type === 'uploaded') setAtts((list) => list.map((a) => (a.id === d.localId ? { ...a, id: d.id } : a)));
+    };
+    window.addEventListener(OUTBOX_EVENT, onOutbox);
+    return () => {
+      alive = false;
+      window.removeEventListener(OUTBOX_EVENT, onOutbox);
+    };
+  }, [submission.id]);
+
+  // stored on the device first, so closing the app mid-upload loses nothing
   const upload = useCallback<FillCtx['upload']>(
     async (fieldId, kind, blob, name = 'file') => {
-      const fd = new FormData();
-      fd.set('submissionId', submission.id);
-      fd.set('fieldId', fieldId);
-      fd.set('kind', kind);
-      fd.set('file', blob, name);
-      const r = await api<{ id: string; url: string }>('/api/files', { method: 'POST', body: fd });
-      const a: Attachment = { id: r.id, url: r.url, fieldId, kind };
+      let a: Attachment;
+      try {
+        const q = await queueFile({ submissionId: submission.id, fieldId, kind, name, blob });
+        a = { id: q.id, url: URL.createObjectURL(blob), fieldId, kind };
+        void syncQueued();
+      } catch {
+        // device storage unavailable or full: straight to the server
+        const r = await sendFile(submission.id, fieldId, kind, blob, name);
+        a = { id: r.id, url: r.url, fieldId, kind };
+      }
       setAtts((list) => [...list, a]);
       return a;
     },
@@ -213,7 +257,8 @@ export function FormFiller({
   );
 
   const remove = useCallback<FillCtx['remove']>(async (id) => {
-    await api(`/api/files/${id}`, { method: 'DELETE' });
+    if (isQueued(id)) await discardFile(id);
+    else await api(`/api/files/${id}`, { method: 'DELETE' });
     setAtts((list) => list.filter((a) => a.id !== id));
   }, []);
 
@@ -275,6 +320,10 @@ export function FormFiller({
       await saver.current?.flush();
       if (saver.current && saver.current.status() !== 'saved') {
         toast.error('הטופס עדיין לא נשמר בשרת. בדוק את החיבור ונסה שוב');
+        return;
+      }
+      if ((await syncQueued()).some((q) => q.submissionId === submission.id)) {
+        toast.error('יש קבצים שעדיין לא הועלו. הם שמורים במכשיר, נסה שוב כשיש חיבור');
         return;
       }
       const r = await api<{ submission: SubmissionRow }>(`/api/submissions/${submission.id}/action`, {
@@ -381,7 +430,7 @@ export function FormFiller({
           </Button>
           {!readOnly && (
             <div className="min-w-0 flex-1">
-              <SaveIndicator status={status} onRetry={() => void saver.current?.flush()} />
+              <SaveIndicator status={status} queued={queued} onRetry={() => void saver.current?.flush()} />
             </div>
           )}
           {actions ? (

@@ -17,6 +17,8 @@ import {
 } from '@phosphor-icons/react';
 import { ROLE_LABEL, useAuth, type Role } from '../lib/auth';
 import { InstallBanner } from '../pwa/InstallBanner';
+import { useOfflineSync } from '../lib/offlineSync';
+import { Banner } from './Banner';
 import { Brand } from './Brand';
 import { Button } from './Button';
 import { Sheet } from './Sheet';
@@ -80,6 +82,9 @@ export function AppShell() {
   const moreActive = moreTabs.some((t) => pathname.startsWith(t.to));
   const task = TASK.test(pathname);
   const goBack = useGoBack(backTarget(pathname, user?.role));
+  const pending = useOfflineSync(user?.role === 'inspector', pathname);
+  const waiting = pending.drafts + pending.files;
+  const waitingText = [pending.drafts && `${pending.drafts} טפסים`, pending.files && `${pending.files} קבצים`].filter(Boolean).join(' ו-');
 
   async function onLogout() {
     setLeaving(true);
@@ -173,6 +178,11 @@ export function AppShell() {
             task ? 'safe-bottom' : 'pb-[calc(5.5rem+var(--safe-bottom))] lg:pb-12',
           )}
         >
+          {!task && waiting > 0 && (
+            <Banner tone="warning" title="שמור במכשיר, ממתין לשליחה" className="mb-4">
+              {waitingText} יישלחו אוטומטית כשיחזור החיבור. אל תמחק את האפליקציה ואל תנקה את נתוני הדפדפן.
+            </Banner>
+          )}
           {!task && <InstallBanner />}
           <div key={pathname} className={task ? 'route-push' : 'route-tab'}>
             <Outlet />
@@ -265,6 +275,11 @@ export function AppShell() {
         }
       >
         <p className="text-[15px] leading-relaxed">טיוטות פתוחות נשמרות לפני היציאה. כדי להמשיך תצטרך להתחבר שוב.</p>
+        {waiting > 0 && (
+          <p className="mt-3 text-[15px] leading-relaxed font-medium text-danger" data-testid="logout-pending">
+            {waitingText} עדיין לא נשלחו לשרת. הם יישארו במכשיר, אבל בלי חיבור לא תוכל להתחבר שוב. עדיף לצאת רק כשיש חיבור.
+          </p>
+        )}
       </Sheet>
     </div>
   );

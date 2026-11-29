@@ -45,6 +45,8 @@ function remember(key: string, value: unknown) {
 export function clearLoadCache() {
   gen++;
   cache = new Map();
+  // service worker copies of forms and files
+  void globalThis.caches?.delete('api-offline').catch(() => {});
   try {
     localStorage.removeItem(STORE);
   } catch {

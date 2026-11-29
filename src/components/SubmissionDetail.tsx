@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { ArrowRight, ClockCounterClockwise, WarningOctagon } from '@phosphor-icons/react';
 import { api, ApiError } from '../lib/api';
-import { preferLocal } from '../lib/autosave';
+import { preferLocal, pushSettled } from '../lib/autosave';
 import { fmtTime, type AuditEntry } from '../lib/submissions';
 import { Button, EmptyState, Sheet, useGoBack } from '../ui';
 import { getForm } from '../../shared/forms';
@@ -39,6 +39,7 @@ export function useSubmission(id: string, editable: (s: FullSubmission) => boole
     async (quiet = false) => {
       if (!quiet) setState(null);
       try {
+        await pushSettled(draftKey(id));
         const r = await api<{ submission: FullSubmission; attachments: Attachment[]; audit?: AuditEntry[]; inspectorName?: string | null }>(`/api/submissions/${id}`);
         const def = getForm(r.submission.formId, r.submission.formVersion);
         const picked = editable(r.submission)

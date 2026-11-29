@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import { createAutosave, flushAll, preferLocal, readLocal, sameData, type SaveStatus } from '../../src/lib/autosave';
+import { createAutosave, flushAll, preferLocal, pushDraft, readLocal, sameData, type SaveStatus } from '../../src/lib/autosave';
 
 // fresh key per test: per-key state is module wide
 let KEY = 'draft:test';
@@ -356,4 +356,85 @@ describe('preferLocal with a different base', () => {
     expect(sameData({ a: 1, b: { c: undefined, d: [1, 2] } }, { b: { d: [1, 2] }, a: 1 })).toBe(true);
     expect(sameData({ a: [1, 2] }, { a: [2, 1] })).toBe(false);
   });
+});
+
+describe('pushDraft (form not open)', () => {
+  const base = '2026-11-17T08:00:00.000Z';
+  const put = (data: unknown) => localStorage.setItem(KEY, JSON.stringify({ data, at: 1, base }));
+
+  test('sends the draft over its base and clears it', async () => {
+    put({ a: 1 });
+    const save = vi.fn(ok);
+    await pushDraft(KEY, save);
+    expect(save).toHaveBeenCalledWith({ a: 1 }, base);
+    expect(localStorage.getItem(KEY)).toBeNull();
+  });
+
+  test('failure keeps the draft and marks it as sent once', async () => {
+    put({ a: 1 });
+    await expect(pushDraft(KEY, () => Promise.reject(Object.assign(new Error('x'), { status: 0 })))).rejects.toThrow();
+    expect(readLocal(KEY)?.data).toEqual({ a: 1 });
+    expect(readLocal(KEY)?.sent).toHaveLength(1);
+  });
+
+  test('waits for a save already running on the same draft', async () => {
+    let finish!: () => void;
+    const formSave = vi.fn(() => new Promise<{ updatedAt: string }>((r) => (finish = () => r({ updatedAt: '2026-11-17T09:00:00.000Z' }))));
+    const a = createAutosave({ save: formSave, storageKey: KEY, base, delay: 10 });
+    a.update({ a: 1 });
+    await vi.advanceTimersByTimeAsync(20);
+    expect(formSave).toHaveBeenCalledOnce();
+    const save = vi.fn(ok);
+    const p = pushDraft(KEY, save);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(save).not.toHaveBeenCalled();
+    finish();
+    await p;
+    // the form's save landed and cleared the copy: nothing left to send
+    expect(save).not.toHaveBeenCalled();
+    a.dispose();
+  });
+});
+
+describe('device storage full', () => {
+  test('frees the list cache before giving up', () => {
+    localStorage.setItem('load-cache', 'x'.repeat(10));
+    const real = Storage.prototype.setItem;
+    let fails = 1;
+    const spy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (this: Storage, k: string, v: string) {
+      if (k === KEY && fails-- > 0) throw new DOMException('full', 'QuotaExceededError');
+      real.call(this, k, v);
+    });
+    const a = createAutosave({ save: vi.fn(ok), storageKey: KEY });
+    a.update({ a: 1 });
+    expect(localStorage.getItem('load-cache')).toBeNull();
+    expect(readLocal(KEY)?.data).toEqual({ a: 1 });
+    spy.mockRestore();
+    a.dispose();
+  });
+
+  test('offline with no room reports full, not saved on device', async () => {
+    const spy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('full', 'QuotaExceededError');
+    });
+    const a = createAutosave({ save: () => Promise.reject(Object.assign(new Error('x'), { status: 0 })), storageKey: KEY, delay: 10 });
+    a.update({ a: 1 });
+    await vi.advanceTimersByTimeAsync(50);
+    expect(a.status()).toBe('full');
+    spy.mockRestore();
+    a.dispose();
+  });
+});
+
+test('pushDraft runs once per draft at a time', async () => {
+  localStorage.setItem(KEY, JSON.stringify({ data: { a: 1 }, at: 1, base: 'b' }));
+  let release!: () => void;
+  const save = vi.fn(() => new Promise<{ updatedAt: string }>((r) => (release = () => r({ updatedAt: 'c' }))));
+  const p1 = pushDraft(KEY, save);
+  const p2 = pushDraft(KEY, save);
+  await Promise.resolve();
+  release();
+  await Promise.all([p1, p2]);
+  expect(save).toHaveBeenCalledOnce();
+  expect(localStorage.getItem(KEY)).toBeNull();
 });
