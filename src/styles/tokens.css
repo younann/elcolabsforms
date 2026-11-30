@@ -1,4 +1,4 @@
-/* Design tokens: iOS grouped palette, ELCO crimson tint, gold for the mark. */
+/* Design tokens: iOS grouped palette, ELCO crimson tint, navy for the mark. */
 :root {
   color-scheme: light;
 
@@ -20,7 +20,8 @@
   --accent-soft: #fbe6ea;
   --accent-fg: #ffffff;
   --accent-fill: #c8102e;
-  --gold: #8f6c0e;
+  --brand: #182873;
+  --brand-red: #c00000;
 
   --success: #1e7b3c;
   --success-soft: #e1f3e6;
@@ -70,7 +71,8 @@
     --accent-fg: #ffffff;
     /* filled buttons stay deep so white labels pass 4.5:1 */
     --accent-fill: #c8102e;
-    --gold: #e2bd52;
+    --brand: #8ea2f5;
+    --brand-red: #ff4d63;
 
     --success: #4cd27a;
     --success-soft: #13301d;
@@ -108,7 +110,8 @@
   --color-accent-soft: var(--accent-soft);
   --color-accent-fg: var(--accent-fg);
   --color-accent-fill: var(--accent-fill);
-  --color-gold: var(--gold);
+  --color-brand: var(--brand);
+  --color-brand-red: var(--brand-red);
   --color-success: var(--success);
   --color-success-soft: var(--success-soft);
   --color-warning: var(--warning);

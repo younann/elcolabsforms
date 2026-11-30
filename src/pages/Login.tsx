@@ -43,8 +43,8 @@ export function Login() {
     <div className="safe-x flex min-h-dvh flex-col pt-[max(2rem,var(--safe-top))] pb-[max(1.5rem,var(--safe-bottom))] md:items-center md:justify-center md:pb-[12vh]">
       <div className="mx-auto w-full max-w-[400px]">
         <div className="flex flex-col items-center pt-6 text-center md:pt-0">
-          <LogoMark className="size-24 drop-shadow-[0_10px_18px_rgb(143_108_14/0.35)]" />
-          <p className="mt-4 text-[34px] leading-none font-bold tracking-[0.12em] text-gold" dir="ltr">
+          <LogoMark className="size-24" />
+          <p className="mt-4 text-[34px] leading-none font-bold tracking-[0.12em] text-brand" dir="ltr">
             {APP_NAME}
           </p>
           <p className="mt-2 text-[15px] font-medium text-muted">{TAGLINE}</p>
