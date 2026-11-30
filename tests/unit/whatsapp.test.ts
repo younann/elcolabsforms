@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { jobMessage, normalizeIlPhone, waLink } from '../../shared/whatsapp';
+import { dayMessage, jobMessage, normalizeIlPhone, waLink } from '../../shared/whatsapp';
 
 describe('normalizeIlPhone', () => {
   test('normalizes', () => {
@@ -32,4 +32,15 @@ describe('jobMessage', () => {
     expect(m).not.toContain('undefined');
     expect(m).not.toContain('null');
   });
+});
+
+test('dayMessage lists every job in order', () => {
+  const j = { clientName: 'לקוח א', siteName: 'בניין A', siteAddress: 'הרצל 12', forms: ['גז'], note: 'קוד 5', link: 'https://x/jobs/1' };
+  const m = dayMessage({ inspectorName: 'דנה', plannedDate: '2026-12-01', jobs: [j, { ...j, clientName: 'לקוח ב', siteAddress: '', note: null, link: 'https://x/jobs/2' }] });
+  expect(m).toContain('שלישי');
+  expect(m).toContain('(2):');
+  expect(m.indexOf('1. לקוח א')).toBeLessThan(m.indexOf('2. לקוח ב'));
+  for (const s of ['הערה: קוד 5', 'https://x/jobs/1', 'https://x/jobs/2']) expect(m).toContain(s);
+  expect(m.match(/waze/g)).toHaveLength(1);
+  expect(m).not.toContain('null');
 });

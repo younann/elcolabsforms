@@ -3,9 +3,11 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { ApiError, errText } from '../../lib/api';
 import { getClient, listClients, saveClient, saveSite, type SiteRow } from '../../lib/clients';
 import { useAuth } from '../../lib/auth';
-import { createJob } from '../../lib/jobs';
+import { createJob, listJobs } from '../../lib/jobs';
 import { listInspectors } from '../../lib/submissions';
 import { useLoad } from '../../lib/useLoad';
+import { DayWhatsApp } from '../../components/WhatsAppButton';
+import { openDayJobs } from '../../../shared/jobs';
 import { Banner, Button, FormChecks, InspectorPicker, Select, TextArea, TextField, toast } from '../../ui';
 
 const NEW_SITE = '__new';
@@ -29,6 +31,8 @@ export function JobNew() {
   const [pickedInspector, setInspectorId] = useState(params.get('inspectorId') ?? '');
   const inspectorId = self ?? pickedInspector;
   const [plannedDate, setPlannedDate] = useState(() => (/^\d{4}-\d{2}-\d{2}$/.test(params.get('date') ?? '') ? params.get('date')! : today()));
+  const all = useLoad(() => listJobs(), 'jobs::');
+  const dayJobs = openDayJobs(all.data ?? [], inspectorId, plannedDate);
   const [note, setNote] = useState('');
   const [forms, setForms] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
@@ -49,6 +53,7 @@ export function JobNew() {
 
   async function submit(e: FormEvent) {
     e.preventDefault();
+    const another = ((e.nativeEvent as SubmitEvent).submitter as HTMLButtonElement | null)?.value === 'another';
     if (busy) return;
     if ((!clientId && !newClient) || !effectiveSite || !inspectorId || !total) {
       setErr(!clientId && !newClient ? 'בחר לקוח' : !effectiveSite ? 'בחר אתר' : !inspectorId ? 'בחר בודק' : 'בחר לפחות טופס אחד');
@@ -69,7 +74,19 @@ export function JobNew() {
       }
       const job = await createJob({ clientId: client, siteId: site, inspectorId, plannedDate, note, forms });
       toast.success('העבודה נוצרה');
-      navigate(`/jobs/${job.id}`, { replace: true });
+      if (!another) return navigate(`/jobs/${job.id}`, { replace: true });
+      // next site, same inspector and day
+      setClientId('');
+      setNewClient(null);
+      setCreatedClient(null);
+      setSiteId('');
+      setNewSite({ name: '', address: '', formIds: [] });
+      setCreatedSite(null);
+      setForms([]);
+      setNote('');
+      window.scrollTo(0, 0);
+      void clients.reload();
+      await all.reload();
     } catch (e) {
       if (!(e instanceof ApiError && e.status === 401)) setErr(errText(e));
     } finally {
@@ -146,9 +163,27 @@ export function JobNew() {
         <TextField label="תאריך מתוכנן" type="date" required value={plannedDate} onChange={(e) => setPlannedDate(e.target.value)} />
         <TextArea label="הערה לבודק" rows={3} maxLength={1000} value={note} onChange={(e) => setNote(e.target.value)} />
 
+        {dayJobs.length > 0 && (
+          <div className="flex flex-col gap-3 rounded-box bg-surface p-4 shadow-[var(--shadow-card)]" data-testid="day-jobs">
+            <p className="text-[15px] font-semibold">כבר ביום הזה ({dayJobs.length})</p>
+            <ol className="flex list-decimal flex-col gap-1 ps-5 text-[15px]">
+              {dayJobs.map((j) => (
+                <li key={j.id}>
+                  {j.client.name} · {j.site.name}
+                </li>
+              ))}
+            </ol>
+            {/* never send an outdated list */}
+            {!self && !all.loading && !all.error && <DayWhatsApp jobs={dayJobs} />}
+          </div>
+        )}
+
         {err && <Banner tone="danger">{err}</Banner>}
         <Button type="submit" variant="primary" size="lg" block loading={busy}>
           {total ? `יצירת עבודה (${total} טפסים)` : 'יצירת עבודה'}
+        </Button>
+        <Button type="submit" value="another" variant="secondary" size="lg" block disabled={busy}>
+          שמירה והוספת אתר נוסף לאותו יום
         </Button>
       </form>
     </section>

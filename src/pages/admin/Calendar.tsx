@@ -6,6 +6,8 @@ import { listInspectors } from '../../lib/submissions';
 import { useLoad } from '../../lib/useLoad';
 import { Button, EmptyState, Select, cx } from '../../ui';
 import { ListSkeleton } from '../../components/SubmissionList';
+import { DayWhatsApp } from '../../components/WhatsAppButton';
+import { openDayJobs } from '../../../shared/jobs';
 import { weekDays } from '../../../shared/overview';
 
 const todayIL = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Jerusalem' });
@@ -28,6 +30,8 @@ export function Calendar() {
 
   const cell = (inspectorId: string, day: string) =>
     (jobs.data ?? []).filter((j) => j.inspector.id === inspectorId && j.plannedDate === day && j.state !== 'cancelled');
+  // never send an outdated list
+  const toSend = (inspectorId: string, day: string) => (jobs.loading || jobs.error ? [] : openDayJobs(jobs.data ?? [], inspectorId, day));
 
   return (
     <section>
@@ -81,7 +85,7 @@ export function Calendar() {
                 {days.map((d) => (
                   <li key={d} className={cx('rounded-box bg-surface p-3 shadow-[var(--shadow-card)]', d === today && 'ring-2 ring-accent')}>
                     <p className="mb-2 text-[15px] font-semibold">{dayLabel(d)}</p>
-                    <Cell jobs={cell(phoneId, d)} href={newJobHref(phoneId, d)} />
+                    <Cell jobs={cell(phoneId, d)} toSend={toSend(phoneId, d)} href={newJobHref(phoneId, d)} />
                   </li>
                 ))}
               </ul>
@@ -108,7 +112,7 @@ export function Calendar() {
                       </th>
                       {days.map((d) => (
                         <td key={d} className={cx('rounded-ctl bg-surface p-1.5 align-top shadow-[var(--shadow-card)]', d === today && 'ring-2 ring-accent')}>
-                          <Cell jobs={cell(p.id, d)} href={newJobHref(p.id, d)} />
+                          <Cell jobs={cell(p.id, d)} toSend={toSend(p.id, d)} href={newJobHref(p.id, d)} />
                         </td>
                       ))}
                     </tr>
@@ -123,7 +127,7 @@ export function Calendar() {
   );
 }
 
-function Cell({ jobs, href }: { jobs: JobSummary[]; href: string }) {
+function Cell({ jobs, toSend, href }: { jobs: JobSummary[]; toSend: JobSummary[]; href: string }) {
   return (
     <div className="flex flex-col gap-1">
       {jobs.map((j) => (
@@ -142,6 +146,7 @@ function Cell({ jobs, href }: { jobs: JobSummary[]; href: string }) {
       <Link to={href} aria-label="עבודה חדשה" className="press flex min-h-9 items-center justify-center rounded-ctl text-muted hover:bg-surface-2 hover:text-text">
         <Plus className="size-4" aria-hidden />
       </Link>
+      <DayWhatsApp jobs={toSend} compact />
     </div>
   );
 }

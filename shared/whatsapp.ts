@@ -8,35 +8,52 @@ export function normalizeIlPhone(raw: string | null | undefined): string | null 
   return /^972\d{8,9}$/.test(d) ? d : null;
 }
 
-export function jobMessage(j: {
-  inspectorName: string;
-  clientName: string;
+type JobDetails = {
   contactPerson?: string | null;
   contactPhone?: string | null;
   siteName: string;
   siteAddress: string;
-  plannedDate: string;
   forms: string[];
   note?: string | null;
   link: string;
-}): string {
-  const d = new Date(`${j.plannedDate}T12:00:00Z`);
-  const date = Number.isNaN(d.getTime())
-    ? j.plannedDate
-    : d.toLocaleDateString('he-IL', { timeZone: 'Asia/Jerusalem', day: 'numeric', month: 'long', year: 'numeric' });
-  const contact = [j.contactPerson, j.contactPhone].filter((x) => x && x.trim()).join(' ');
-  const lines = [
-    `שלום ${j.inspectorName},`,
-    `נקבעה לך בדיקה אצל ${j.clientName}`,
-    `אתר: ${[j.siteName, j.siteAddress].filter((x) => x && x.trim()).join(', ')}`,
-    `תאריך: ${date}`,
+};
+
+const filled = (xs: (string | null | undefined)[]) => xs.filter((x): x is string => !!x && !!x.trim());
+
+function messageDate(plannedDate: string, weekday?: 'long') {
+  const d = new Date(`${plannedDate}T12:00:00Z`);
+  return Number.isNaN(d.getTime()) ? plannedDate : d.toLocaleDateString('he-IL', { timeZone: 'Asia/Jerusalem', weekday, day: 'numeric', month: 'long', year: 'numeric' });
+}
+
+const siteText = (j: JobDetails) => filled([j.siteName, j.siteAddress]).join(', ');
+
+function detailLines(j: JobDetails): string[] {
+  const contact = filled([j.contactPerson, j.contactPhone]).join(' ');
+  return filled([
     contact && `איש קשר: ${contact}`,
     j.forms.length ? `טפסים: ${j.forms.join(', ')}` : '',
     j.note && j.note.trim() ? `הערה: ${j.note.trim()}` : '',
     j.siteAddress && j.siteAddress.trim() ? `ניווט בוויז: ${wazeLink(j.siteAddress)}` : '',
     `לפתיחה: ${j.link}`,
-  ];
-  return lines.filter(Boolean).join('\n');
+  ]);
+}
+
+export function jobMessage(j: JobDetails & { inspectorName: string; clientName: string; plannedDate: string }): string {
+  return [
+    `שלום ${j.inspectorName},`,
+    `נקבעה לך בדיקה אצל ${j.clientName}`,
+    `אתר: ${siteText(j)}`,
+    `תאריך: ${messageDate(j.plannedDate)}`,
+    ...detailLines(j),
+  ].join('\n');
+}
+
+// shortcut: all text travels in the link, use the WhatsApp API if long days get cut
+export function dayMessage(d: { inspectorName: string; plannedDate: string; jobs: (JobDetails & { clientName: string })[] }): string {
+  return [
+    `שלום ${d.inspectorName},\nהעבודות שלך ל${messageDate(d.plannedDate, 'long')} (${d.jobs.length}):`,
+    ...d.jobs.map((j, i) => [`${i + 1}. ${j.clientName}`, `אתר: ${siteText(j)}`, ...detailLines(j)].join('\n')),
+  ].join('\n\n');
 }
 
 export function waLink(phone: string, text: string): string {

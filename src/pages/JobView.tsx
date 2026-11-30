@@ -3,15 +3,16 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { CalendarBlank, MapPin, Phone, User, WarningOctagon } from '@phosphor-icons/react';
 import { ApiError, errText } from '../lib/api';
 import { useAuth } from '../lib/auth';
-import { addJobForms, cancelJob, getJob, jobDate, patchJob, setJobInspector, type JobView } from '../lib/jobs';
+import { addJobForms, cancelJob, getJob, jobDate, listJobs, patchJob, setJobInspector, type JobView } from '../lib/jobs';
 import { listInspectors, rowHref } from '../lib/submissions';
 import { useLoad } from '../lib/useLoad';
 import { wazeLink } from '../../shared/waze';
 import { Banner, Button, EmptyState, FormChecks, InspectorPicker, Sheet, StatusBadge, TextArea, TextField, cx, toast } from '../ui';
 import { ListSkeleton } from '../components/SubmissionList';
-import { WhatsAppButton } from '../components/WhatsAppButton';
+import { DayWhatsApp, WhatsAppButton } from '../components/WhatsAppButton';
 import { WazeButton } from '../components/WazeButton';
 import { FORMS } from '../../shared/forms';
+import { openDayJobs } from '../../shared/jobs';
 
 type Panel = 'edit' | 'forms' | 'inspector' | 'cancel' | null;
 
@@ -23,6 +24,7 @@ export function JobPage() {
   const admin = user?.role === 'admin';
   const navigate = useNavigate();
   const { data: job, error, reload } = useLoad(() => getJob(id), `job:${id}`);
+  const all = useLoad(() => (admin ? listJobs() : Promise.resolve([])), admin ? 'jobs::' : 'jobs:off');
   const [panel, setPanel] = useState<Panel>(null);
   const [busy, setBusy] = useState(false);
 
@@ -35,7 +37,7 @@ export function JobPage() {
       toast.success(done);
       setPanel(null);
       if (!j) return navigate('/', { replace: true });
-      await reload();
+      await Promise.all([reload(), all.reload()]);
     } catch (e) {
       if (!(e instanceof ApiError && e.status === 401)) toast.error(errText(e));
       if (e instanceof ApiError && e.status === 409) void reload();
@@ -55,6 +57,8 @@ export function JobPage() {
   }
 
   const live = !job.cancelledAt;
+  // never send an outdated list
+  const dayJobs = admin && !all.loading && !all.error ? openDayJobs(all.data ?? [], job.inspector.id, job.plannedDate) : [];
   return (
     <section className="max-w-2xl">
       <div className="flex items-start gap-3">
@@ -76,6 +80,7 @@ export function JobPage() {
       <div className="mt-5 grid grid-cols-2 gap-2 sm:max-w-sm">
         {admin && live && <WhatsAppButton job={job} />}
         <WazeButton address={job.site.address} />
+        {live && dayJobs.length > 1 && <DayWhatsApp jobs={dayJobs} />}
       </div>
 
       <dl className="mt-5 grid gap-3 rounded-box bg-surface shadow-[var(--shadow-card)] p-4 text-[15px]">

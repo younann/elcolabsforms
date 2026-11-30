@@ -43,6 +43,11 @@ export function copyLabel(shortTitle: string, copy: number | null, copiesOfForm:
   return copy && copiesOfForm > 1 ? `${shortTitle} ${copy}` : shortTitle;
 }
 
+// open jobs of one inspector on one day, in the order they were added
+export function openDayJobs(jobs: JobSummary[], inspectorId: string, day: string): JobSummary[] {
+  return jobs.filter((j) => j.inspector.id === inspectorId && j.plannedDate === day && j.state === 'open').reverse();
+}
+
 // admins manage every job, inspectors the ones they opened
 export function canManageJob(me: { id: string; role: string }, job: { createdBy: string }): boolean {
   return me.role === 'admin' || (me.role === 'inspector' && job.createdBy === me.id);

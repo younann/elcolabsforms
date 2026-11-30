@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, test } from 'vitest';
 import { cleanup, render, screen } from '@testing-library/react';
-import { WhatsAppButton } from '../../src/components/WhatsAppButton';
-import type { JobView } from '../../shared/jobs';
+import { DayWhatsApp, WhatsAppButton } from '../../src/components/WhatsAppButton';
+import { openDayJobs, type JobView } from '../../shared/jobs';
 
 const job = (phone: string | null): JobView => ({
   id: 'j1',
@@ -33,4 +33,23 @@ describe('WhatsApp button', () => {
     expect(href.startsWith('https://wa.me/972501234567?text=')).toBe(true);
     expect(decodeURIComponent(href)).toContain(`${location.origin}/jobs/j1`);
   });
+});
+
+test('day WhatsApp holds only open jobs of that inspector and day, oldest first', () => {
+  const j = job('050-1234567');
+  // the list arrives newest first
+  const list: JobView[] = [
+    { ...j, id: 'second' },
+    { ...j, id: 'done', state: 'done' },
+    { ...j, id: 'gone', state: 'cancelled-open' },
+    { ...j, id: 'tomorrow', plannedDate: '2026-11-25' },
+    { ...j, id: 'other', inspector: { ...j.inspector, id: 'x' } },
+    { ...j, id: 'first' },
+  ];
+  const day = openDayJobs(list, 'i', '2026-11-24');
+  expect(day.map((x) => x.id)).toEqual(['first', 'second']);
+  render(<DayWhatsApp jobs={day} />);
+  const text = new URL(screen.getByTestId('whatsapp-day').getAttribute('href')!).searchParams.get('text')!;
+  expect(text).toContain('/jobs/first');
+  expect(text).toContain('/jobs/second');
 });
